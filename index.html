@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>风控大纲智能问答系统</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:"Microsoft YaHei","PingFang SC",sans-serif;background:#f0f2f5;color:#333}
+.header{background:linear-gradient(135deg,#1a1a2e 0%,#16213e 100%);color:#fff;padding:16px 24px;display:flex;align-items:center;justify-content:space-between}
+.header h1{font-size:20px;font-weight:600}
+.header .sub{font-size:12px;opacity:.7;margin-top:2px}
+.layout{display:flex;height:calc(100vh - 60px)}
+.sidebar{width:260px;background:#fff;border-right:1px solid #e8e8e8;overflow-y:auto;padding:12px 0}
+.sidebar h3{padding:8px 16px;font-size:13px;color:#999;text-transform:uppercase;letter-spacing:1px}
+.product-item{padding:12px 16px;cursor:pointer;border-left:3px solid transparent;transition:.2s;font-size:14px;display:flex;align-items:center;gap:8px}
+.product-item:hover{background:#f5f5f5}
+.product-item.active{background:#e6f7ff;border-left-color:#1890ff;color:#1890ff;font-weight:600}
+.product-item .tag{font-size:10px;background:#f0f0f0;padding:2px 6px;border-radius:3px;margin-left:auto}
+.main{flex:1;display:flex;flex-direction:column;overflow:hidden}
+.search-bar{padding:16px 24px;background:#fff;border-bottom:1px solid #e8e8e8}
+.search-bar input{width:100%;padding:10px 16px;border:2px solid #e8e8e8;border-radius:8px;font-size:15px;outline:none;transition:.2s}
+.search-bar input:focus{border-color:#1890ff}
+.search-bar .hint{font-size:12px;color:#999;margin-top:6px}
+.content-area{flex:1;overflow-y:auto;padding:24px}
+.welcome{text-align:center;padding:60px 20px;color:#999}
+.welcome h2{font-size:24px;color:#333;margin-bottom:12px}
+.welcome p{font-size:14px;margin-bottom:8px}
+.welcome .examples{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:20px}
+.welcome .example-tag{background:#f0f5ff;border:1px solid #adc6ff;color:#1890ff;padding:6px 14px;border-radius:20px;font-size:13px;cursor:pointer;transition:.2s}
+.welcome .example-tag:hover{background:#e6f7ff}
+.card{background:#fff;border-radius:8px;padding:20px;margin-bottom:16px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.card h3{font-size:16px;margin-bottom:12px;padding-bottom:8px;border-bottom:1px solid #f0f0f0;display:flex;align-items:center;gap:8px}
+.card h3 .icon{width:8px;height:8px;border-radius:50%;background:#1890ff}
+.rule-table{width:100%;border-collapse:collapse;font-size:13px}
+.rule-table td{padding:8px 12px;border-bottom:1px solid #f5f5f5;vertical-align:top}
+.rule-table td:first-child{width:160px;color:#666;font-weight:500;white-space:nowrap}
+.rule-table td:last-child{color:#333;line-height:1.6}
+.highlight{background:#fffbe6;padding:2px 4px;border-radius:2px;font-weight:600}
+.tag-red{background:#fff1f0;color:#cf1322;padding:2px 6px;border-radius:3px;font-size:11px}
+.tag-green{background:#f6ffed;color:#389e0d;padding:2px 6px;border-radius:3px;font-size:11px}
+.tag-blue{background:#e6f7ff;color:#096dd9;padding:2px 6px;border-radius:3px;font-size:11px}
+.search-result{border-left:3px solid #1890ff;padding:8px 16px;margin:8px 0;background:#fafafa}
+.no-result{text-align:center;padding:40px;color:#999}
+.product-badge{display:inline-block;background:#1890ff;color:#fff;padding:2px 8px;border-radius:3px;font-size:11px;margin-right:4px}
+.question-answered{margin-top:20px}
+.ask-section{margin-top:20px;padding:16px;background:#fafafa;border-radius:8px;border:1px dashed #d9d9d9;text-align:center}
+.ask-section p{font-size:13px;color:#999}
+/* 待确认面板 */
+.pending-badge{display:inline-block;background:#ff4d4f;color:#fff;font-size:10px;min-width:18px;height:18px;line-height:18px;text-align:center;border-radius:9px;padding:0 5px;margin-left:4px;vertical-align:middle;font-weight:700}
+.pending-toggle{cursor:pointer;padding:6px 14px;background:rgba(255,255,255,.15);border-radius:6px;font-size:13px;transition:.2s;position:relative;user-select:none}
+.pending-toggle:hover{background:rgba(255,255,255,.25)}
+#pendingPanel{position:fixed;top:0;right:0;width:420px;height:100vh;background:#fff;box-shadow:-4px 0 20px rgba(0,0,0,.15);z-index:1000;transform:translateX(100%);transition:transform .3s ease;display:flex;flex-direction:column}
+#pendingPanel.open{transform:translateX(0)}
+.pending-overlay{position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,.3);z-index:999;display:none}
+.pending-overlay.show{display:block}
+.pending-header{display:flex;align-items:center;justify-content:space-between;padding:16px 20px;border-bottom:1px solid #e8e8e8;background:#fff7f7}
+.pending-header h3{font-size:16px;color:#cf1322;margin:0}
+.pending-header .close-btn{cursor:pointer;font-size:20px;color:#999;padding:4px 8px;border-radius:4px;transition:.2s}
+.pending-header .close-btn:hover{background:#f0f0f0;color:#333}
+.pending-list{flex:1;overflow-y:auto;padding:12px}
+.pending-item{background:#fff;border:1px solid #f0f0f0;border-radius:8px;padding:14px;margin-bottom:10px;transition:.2s;border-left:3px solid #fa8c16}
+.pending-item.solved{border-left-color:#52c41a;opacity:.6}
+.pending-item .pi-header{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:8px}
+.pending-item .pi-product{font-weight:600;font-size:13px;color:#1890ff}
+.pending-item .pi-time{font-size:11px;color:#999}
+.pending-item .pi-question{font-size:13px;color:#333;margin-bottom:6px;line-height:1.5;padding:6px 10px;background:#fffbe6;border-radius:4px}
+.pending-item .pi-issue{font-size:12px;color:#cf1322;line-height:1.5;margin-bottom:8px}
+.pending-item .pi-actions{display:flex;gap:8px}
+.pending-item .pi-btn{padding:4px 12px;border-radius:4px;font-size:12px;cursor:pointer;border:1px solid #d9d9d9;background:#fff;transition:.2s}
+.pending-item .pi-btn.solve{color:#52c41a;border-color:#52c41a}
+.pending-item .pi-btn.solve:hover{background:#f6ffed}
+.pending-item .pi-btn.delete{color:#ff4d4f;border-color:#ff4d4f}
+.pending-item .pi-btn.delete:hover{background:#fff1f0}
+.pending-footer{padding:12px 20px;border-top:1px solid #e8e8e8;display:flex;gap:8px}
+.pending-footer button{flex:1;padding:8px;border-radius:6px;font-size:13px;cursor:pointer;border:1px solid #d9d9d9;background:#fff;transition:.2s}
+.pending-footer button.primary{background:#1890ff;color:#fff;border-color:#1890ff}
+.pending-footer button.primary:hover{background:#40a9ff}
+.pending-footer button:hover{background:#f5f5f5}
+.pending-empty{text-align:center;padding:60px 20px;color:#999}
+.pending-empty .icon{font-size:48px;margin-bottom:12px}
+.detect-reason{display:inline-block;font-size:10px;padding:1px 6px;border-radius:3px;margin-left:4px}
+.detect-reason.uncertain{background:#fff7e6;color:#d46b08}
+.detect-reason.missing{background:#fff1f0;color:#cf1322}
+</style>
+</head>
+<body>
+
+<!-- 诊断横幅：JS未执行时会一直显示 -->
+<div id="jsStatus" style="background:#fff7e6;border-bottom:2px solid #faad14;padding:6px 16px;text-align:center;font-size:13px;color:#d46b08;font-weight:500">
+  ⏳ 系统正在加载...若长时间看到此横幅，说明浏览器安全策略阻止了脚本执行（请联系IT调整CSP设置）
+</div>
+<noscript>
+<div style="background:#fff1f0;border:2px solid #ff4d4f;padding:12px 16px;text-align:center;font-size:14px;color:#cf1322;font-weight:700">
+  ⚠️ 您的浏览器禁用了JavaScript，本工具需要JS才能正常运行。请启用JavaScript后刷新页面。
+</div>
+</noscript>
+
+<div class="header">
+  <div>
+    <h1>风控大纲智能问答系统</h1>
+    <div class="sub">7个产品 · 结构化准入规则速查</div>
+  </div>
+  <div style="display:flex;align-items:center;gap:12px">
+    <div class="pending-toggle" data-action="togglePending" title="待确认问题">
+      ⚠️ 待确认<span class="pending-badge" id="pendingCount">0</span>
+    </div>
+    <span style="font-size:12px;opacity:.7">数据更新：2026.05.22</span>
+  </div>
+</div>
+
+<div class="layout">
+  <div class="sidebar">
+    <h3>产品列表</h3>
+    <div class="product-item active" data-product="all" data-action="selectProduct">
+      <span>📋</span> 全部产品
+    </div>
+    <div class="product-item" data-product="易生小贷" data-action="selectProduct">
+      <span>🏦</span> 易生小贷<span class="tag">2-80万</span>
+    </div>
+    <div class="product-item" data-product="中关村" data-action="selectProduct">
+      <span>🏦</span> 中关村银行<span class="tag">2-30万</span>
+    </div>
+    <div class="product-item" data-product="国信华隆" data-action="selectProduct">
+      <span>🏦</span> 国信华隆<span class="tag">2-20万</span>
+    </div>
+    <div class="product-item" data-product="蓝海" data-action="selectProduct">
+      <span>🏦</span> 蓝海银行<span class="tag">≤50万</span>
+    </div>
+    <div class="product-item" data-product="龙环盈峰" data-action="selectProduct">
+      <span>🏦</span> 龙环-盈峰<span class="tag">1.5-50万</span>
+    </div>
+    <div class="product-item" data-product="蒙商" data-action="selectProduct">
+      <span>🏦</span> 蒙商消费<span class="tag">≤20万</span>
+    </div>
+    <div class="product-item" data-product="苏商" data-action="selectProduct">
+      <span>🏦</span> 苏商银行<span class="tag">2-30万</span>
+    </div>
+    <div class="product-item" data-product="长银" data-action="selectProduct">
+      <span>🏦</span> 长银消金<span class="tag">1-20万</span>
+    </div>
+    <h3 style="margin-top:16px">常用速查</h3>
+    <div class="product-item" data-action="quickCompare" data-topic="直系亲属认定">
+      <span>🔍</span> 各产品直系亲属认定对比
+    </div>
+    <div class="product-item" data-action="quickCompare" data-topic="驾照要求">
+      <span>🔍</span> 各产品驾照要求对比
+    </div>
+    <div class="product-item" data-action="quickCompare" data-topic="手机号要求">
+      <span>🔍</span> 各产品手机号要求对比
+    </div>
+    <div class="product-item" data-action="quickCompare" data-topic="财力证明门槛">
+      <span>🔍</span> 各产品财力证明门槛
+    </div>
+  </div>
+
+  <div class="main">
+    <div class="search-bar">
+      <input type="text" id="searchInput" placeholder="输入问题，如：蓝海产品针对直系亲属的认定是什么？苏商银行年龄要求？">
+      <div class="hint">支持自然语言提问 · 例如：年龄要求、征信标准、车辆准入、直系亲属、解押规则、禁入行业等</div>
+    </div>
+    <div class="content-area" id="contentArea">
+      <div class="welcome">
+        <h2>👋 风控大纲智能问答</h2>
+        <p>选择左侧产品查看完整准入规则，或在搜索框输入问题直接查询</p>
+        <p style="font-size:12px;color:#bbb">共收录 7 个资方产品的风控大纲</p>
+        <div class="examples">
+          <span class="example-tag" data-action="doSearch" data-query="蓝海产品针对直系亲属的认定是什么">蓝海的直系亲属认定？</span>
+          <span class="example-tag" data-action="doSearch" data-query="苏商银行年龄要求">苏商年龄要求？</span>
+          <span class="example-tag" data-action="doSearch" data-query="哪些产品接受直系亲属驾照">哪些接受直系亲属驾照？</span>
+          <span class="example-tag" data-action="doSearch" data-query="中关村征信查询次数限制">中关村征信查询次数？</span>
+          <span class="example-tag" data-action="doSearch" data-query="各产品过户次数限制对比">过户次数对比</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 待确认问题面板 -->
+<div class="pending-overlay" id="pendingOverlay" data-action="togglePending"></div>
+<div id="pendingPanel">
+  <div class="pending-header">
+    <h3>⚠️ 待确认问题</h3>
+    <div style="display:flex;align-items:center;gap:8px">
+      <span style="font-size:12px;color:#999" id="pendingStats"></span>
+      <span class="close-btn" data-action="togglePending">✕</span>
+    </div>
+  </div>
+  <div class="pending-list" id="pendingList">
+    <div class="pending-empty">
+      <div class="icon">✅</div>
+      <p>暂无待确认问题</p>
+      <p style="font-size:12px;color:#bbb">当问答内容存在不确定性时，系统会自动标记</p>
+    </div>
+  </div>
+  <div class="pending-footer">
+    <button data-action="exportPending">📥 导出JSON</button>
+    <button data-action="clearSolvedPending">🧹 清除已确认</button>
+    <button class="primary" data-action="solveAllPending">✅ 全部标为已确认</button>
+  </div>
+</div>
+
+<script src="app.js"></script>
+<!-- 钉钉兼容：JS错误可视化面板 -->
+<div id="errorPanel" style="display:none;position:fixed;bottom:0;left:0;right:0;background:#fff1f0;border-top:2px solid #ff4d4f;padding:8px 16px;z-index:2000;font-size:12px;max-height:120px;overflow-y:auto"></div>
+</body>
+</html>
