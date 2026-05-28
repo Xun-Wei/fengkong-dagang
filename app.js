@@ -660,7 +660,11 @@ function doSearch(query) {
     '逾期': 'credit_bad', '不良': 'credit_bad', '黑户': 'credit_white',
     '负债': 'credit_debt', '征信要求': 'credit',
     '当前逾期': 'credit_current', '白户': 'credit_white',
-    '估值': 'valuation', '车300': 'valuation'
+    '估值': 'valuation', '车300': 'valuation',
+    '关系证明': 'relationProof',
+    '户口本': 'relationProof', '结婚证': 'relationProof',
+    '出生证明': 'relationProof', '身份证': 'relationProof',
+    '派出所证明': 'relationProof'
   };
 
   let topic = null;
@@ -703,23 +707,23 @@ function doSearch(query) {
 function buildAnswer(product, d, topic, query) {
   let html = '';
   
-  if (query.includes('直系亲属') || topic === 'zhixi' || query.includes('关系证明')) {
+  if (fuzzyIncludes(query, '直系亲属') || topic === 'zhixi' || topic === 'relationProof' || fuzzyIncludes(query, '关系证明')) {
     html += `<div class="card" style="border-left:3px solid #fa8c16">
       <h3>⭐ ${product} - 直系亲属认定</h3>
       <div style="padding:12px;background:#fffbe6;border-radius:4px;font-size:14px;line-height:1.8">${d.zhixi}</div>
       ${d.relationProof ? `<div style="padding:12px;background:#f0f5ff;border-radius:4px;margin-top:8px;font-size:14px;line-height:1.8"><strong>📋 关系证明要求：</strong><br>${d.relationProof}</div>` : ''}
     </div>`;
   }
-  if (query.includes('驾照') || topic === 'driverLicense') {
+  if (fuzzyIncludes(query, '驾照') || topic === 'driverLicense') {
     html += `<div class="search-result"><strong>${product} 驾照要求：</strong>${d.driverLicense}</div>`;
   }
-  if (query.includes('年龄') || topic === 'age') {
+  if (fuzzyIncludes(query, '年龄') || topic === 'age') {
     html += `<div class="search-result"><strong>${product} 年龄要求：</strong><span class="highlight">${d.age}</span></div>`;
   }
-  if (query.includes('手机') || topic === 'phone') {
+  if (fuzzyIncludes(query, '手机') || topic === 'phone') {
     html += `<div class="search-result"><strong>${product} 手机号要求：</strong>${d.phone}</div>`;
   }
-  if (query.includes('联系人') || topic === 'contact') {
+  if (fuzzyIncludes(query, '联系人') || topic === 'contact') {
     html += `<div class="search-result"><strong>${product} 第一联系人要求：</strong>${d.contact||'未明确'}</div>`;
   }
   if (topic === 'credit' || topic === 'query') {
@@ -727,7 +731,7 @@ function buildAnswer(product, d, topic, query) {
     html += `<div class="search-result"><strong>${product} 征信不良记录：</strong>${d.credit.bad}</div>`;
     html += `<div class="search-result"><strong>${product} 当前逾期：</strong>${d.credit.current}</div>`;
   }
-  if (topic === 'ltv' || query.includes('成数')) {
+  if (topic === 'ltv' || fuzzyIncludes(query, '成数')) {
     html += `<div class="search-result"><strong>${product} 贷款成数：</strong>${d.ltv}</div>`;
   }
   if (topic === 'rate') {
@@ -743,13 +747,13 @@ function buildAnswer(product, d, topic, query) {
     html += `<div class="search-result"><strong>${product} 燃油车龄/里程：</strong>${d.vehicle.fuelAge}</div>`;
     html += `<div class="search-result"><strong>${product} 新能源车龄/里程：</strong>${d.vehicle.evAge}</div>`;
   }
-  if (query.includes('持有时长') || topic === 'holdTime') {
+  if (fuzzyIncludes(query, '持有时长') || topic === 'holdTime') {
     html += `<div class="search-result"><strong>${product} 车辆持有时长：</strong>${d.vehicle.holdTime||'未明确'}</div>`;
   }
-  if (query.includes('过户') || topic === 'transferCount') {
+  if (fuzzyIncludes(query, '过户') || topic === 'transferCount') {
     html += `<div class="search-result"><strong>${product} 过户次数限制：</strong>${d.vehicle.transferCount||'未明确'}</div>`;
   }
-  if (query.includes('解押') || topic === 'releaseMortgage') {
+  if (fuzzyIncludes(query, '解押') || topic === 'releaseMortgage') {
     html += `<div class="search-result"><strong>${product} 解押要求：</strong>${d.vehicle.releaseMortgage||'未明确'}</div>`;
   }
   if (topic === 'insurance') {
@@ -813,6 +817,18 @@ function buildAnswer(product, d, topic, query) {
 }
 
 // ============ 反向条件筛选 ============
+
+// 文本归一化：去标点、合并空白、小写，用于模糊匹配
+function normalizeText(text) {
+  if (!text) return '';
+  return text.replace(/[，。！？、；：""''（）【】《》\s,.!?;:'"()\[\]{}]/g, '').toLowerCase();
+}
+
+// 模糊包含：归一化后检查是否包含关键词
+function fuzzyIncludes(text, keyword) {
+  return normalizeText(text).includes(normalizeText(keyword));
+}
+
 function tryReverseFilter(query, topic) {
   const q = query.toLowerCase();
   const allProducts = Object.keys(knowledgeBase);
@@ -821,7 +837,8 @@ function tryReverseFilter(query, topic) {
   const isReverse = /(哪个|哪些|什么|有没有|有没有哪个).*(产品|资方|银行|消金|小贷).*(能|可以|支持|做到|达到|到|受理|准入)/.test(query) ||
                     /(哪个|哪些).*(能|可以|支持|做到|达到)/.test(query) ||
                     /(产品|资方|银行).*(能|可以|做到|达到).*(周岁|万|期|成|岁)/.test(query) ||
-                    /(筛选|过滤|找出|列出).*(满足|符合|支持|能).*(条件|要求|的)/.test(query);
+                    /(筛选|过滤|找出|列出).*(满足|符合|支持|能).*(条件|要求|的)/.test(query) ||
+                    /(哪个|哪些).*(提供|支持|认可|接受|能)/.test(query);
   if (!isReverse) return null;
 
   // 提取数值条件
@@ -850,8 +867,8 @@ function tryReverseFilter(query, topic) {
   }
 
   if (!condType || !numMatch) {
-    // 无法提取数值条件，回退到跨产品对比
-    return null;
+    // 数值条件不匹配，尝试文字条件反向筛选
+    return tryTextReverseFilter(query, topic, allProducts);
   }
 
   const targetNum = parseInt(numMatch[1]);
@@ -918,6 +935,206 @@ function tryReverseFilter(query, topic) {
   }
 
   return html;
+}
+
+// ============ 文字条件反向筛选 ============
+// 处理"哪个产品能提供XX""哪些产品支持YY"这类非数值型筛选
+function tryTextReverseFilter(query, topic, allProducts) {
+  // 字段 → 产品数据路径 映射表（与 buildCrossProductAnswer 的 fieldMap 同构）
+  const textFieldMap = {
+    'relationProof': { field: 'relationProof', label: '关系证明要求' },
+    'zhixi':          { field: 'zhixi', label: '直系亲属认定' },
+    'driverLicense':  { field: 'driverLicense', label: '驾照要求' },
+    'phone':          { field: 'phone', label: '手机号要求' },
+    'materials':      { field: 'materials', label: '进件材料' },
+    'contact':        { field: 'contact', label: '联系人要求' },
+    'residence':      { field: 'residence', label: '常住认定' },
+    'regions':        { field: 'regions', label: '展业/禁入区域' },
+    'valuation':      { field: 'valuation', label: '估值方式' },
+    'insurance':      { field: 'vehicle.insurance', label: '保险要求' },
+    'releaseMortgage':{ field: 'vehicle.releaseMortgage', label: '解押要求' },
+    'fuel':           { field: 'vehicle.fuel', label: '燃油车准入' },
+    'newEnergy':      { field: 'vehicle.newEnergy', label: '新能源车准入' },
+    'ownership':      { field: 'vehicle.ownership', label: '车辆权属要求' },
+    'industry':       { field: 'industryBlacklist', label: '禁入行业' },
+  };
+
+  // 文档名/具体关键词 → 字段 映射（覆盖用户未提主题词只说了具体文档名的情况）
+  const keywordToField = {
+    '户口本':       'relationProof',
+    '结婚证':       'relationProof',
+    '出生证明':     'relationProof',
+    '身份证':       'relationProof',
+    '派出所证明':   'relationProof',
+    '驾照':         'driverLicense',
+    '驾驶证':       'driverLicense',
+    '手机号':       'phone',
+    '手机':         'phone',
+  };
+
+  // 确定要查哪个字段：优先用传入的 topic，其次字段标签，最后用文档名关键词映射
+  let targetField = null, targetLabel = '';
+  if (topic && textFieldMap[topic]) {
+    targetField = textFieldMap[topic].field;
+    targetLabel = textFieldMap[topic].label;
+  } else {
+    for (const [t, cfg] of Object.entries(textFieldMap)) {
+      if (fuzzyIncludes(query, cfg.label)) {
+        targetField = cfg.field;
+        targetLabel = cfg.label;
+        topic = t;
+        break;
+      }
+    }
+  }
+  // 兜底：用文档名关键词映射
+  if (!targetField) {
+    for (const [kw, t] of Object.entries(keywordToField)) {
+      if (fuzzyIncludes(query, kw) && textFieldMap[t]) {
+        targetField = textFieldMap[t].field;
+        targetLabel = textFieldMap[t].label;
+        topic = t;
+        break;
+      }
+    }
+  }
+
+  // 辅助函数：取嵌套字段
+  function getByPath(obj, path) {
+    const parts = path.split('.');
+    let v = obj;
+    for (const p of parts) { if (v == null) return null; v = v[p]; }
+    return v;
+  }
+
+  // 提取搜索关键词：去掉问句结构和主题词
+  let keywords = query
+    .replace(/(哪个|哪些|什么|有没有|产品|资方|银行|消金|小贷|能|可以|支持|做到|达到|受理|准入|提供|认可|接受|不认可|作为|当|的|了|吗|帮我|帮忙|查|找|搜|一下|看看|问)/g, ' ')
+    .replace(/\s+/g, ' ').trim();
+
+  // 也去掉已识别到的主题词/字段标签
+  if (targetLabel) keywords = keywords.replace(new RegExp(targetLabel, 'g'), '').replace(/\s+/g, ' ').trim();
+
+  // ---- 单字段模式（已知目标字段） ----
+  if (targetField && keywords && keywords.length >= 2) {
+    const matched = [];
+    for (const p of allProducts) {
+      const d = knowledgeBase[p];
+      const val = getByPath(d, targetField);
+      if (val && fuzzyIncludes(val, keywords)) {
+        matched.push({ product: p, value: val });
+      }
+    }
+    return buildTextFilterResult(query, keywords, targetLabel, matched, allProducts, getByPath, targetField);
+  }
+
+  // ---- 全字段扫描模式（未知目标字段，扫所有文本字段） ----
+  if (!targetField && keywords && keywords.length >= 2) {
+    // 对每个产品 × 每个字段，找出包含 keywords 的字段
+    const fieldMatches = {}; // { product: [{ field, label, value }] }
+    for (const p of allProducts) {
+      const d = knowledgeBase[p];
+      const hits = [];
+      for (const [t, cfg] of Object.entries(textFieldMap)) {
+        const val = getByPath(d, cfg.field);
+        if (val && fuzzyIncludes(val, keywords)) {
+          hits.push({ field: cfg.field, label: cfg.label, value: val });
+        }
+      }
+      if (hits.length > 0) {
+        fieldMatches[p] = hits;
+      }
+    }
+
+    const matchedProducts = Object.keys(fieldMatches);
+    if (matchedProducts.length === 0) {
+      // 完全没匹配，返回提示
+      let html = `<p style="margin-bottom:12px">🔍 反向筛选: "${query}"</p>`;
+      html += `<div class="no-result">未在任何产品的任何字段中找到"${keywords}"相关内容</div>`;
+      return html;
+    }
+
+    // 生成结果：先给直接答案，再按产品展示匹配的字段
+    let html = `<p style="margin-bottom:12px">🔍 反向筛选: "${query}"</p>`;
+
+    if (matchedProducts.length === 1) {
+      const product = matchedProducts[0];
+      const labels = fieldMatches[product].map(h => h.label).join('、');
+      html += `<div style="padding:16px;background:#f6ffed;border:1px solid #b7eb8f;border-radius:6px;margin-bottom:12px">
+        <strong style="font-size:16px;color:#52c41a">✅ ${product}</strong>（匹配字段：${labels}）
+      </div>`;
+    } else {
+      html += `<div style="padding:16px;background:#f6ffed;border:1px solid #b7eb8f;border-radius:6px;margin-bottom:12px">
+        <strong style="font-size:16px;color:#52c41a">✅ ${matchedProducts.length}个产品</strong>匹配到"${keywords}"：${matchedProducts.join('、')}
+      </div>`;
+    }
+
+    // 详情：每个产品展示匹配的字段
+    for (const p of matchedProducts) {
+      html += `<h3 style="margin-top:12px">📋 ${p}</h3>`;
+      html += `<table class="rule-table" style="margin-top:8px">`;
+      for (const h of fieldMatches[p]) {
+        const highlightedVal = h.value.replace(
+          new RegExp(keywords.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'),
+          '<span class="highlight">$&</span>'
+        );
+        html += `<tr><td style="font-weight:700;width:120px">${h.label}</td><td>${highlightedVal}</td></tr>`;
+      }
+      html += `</table>`;
+    }
+
+    // 不匹配的产品
+    const unmatched = allProducts.filter(p => !fieldMatches[p]);
+    if (unmatched.length > 0) {
+      html += `<details style="margin-top:12px"><summary style="cursor:pointer;color:#999;font-size:13px">❌ 未匹配到"${keywords}"的产品（${unmatched.length}个）</summary>`;
+      html += `<p style="color:#999;font-size:13px;padding:8px">${unmatched.join('、')}</p></details>`;
+    }
+
+    return html;
+  }
+
+  // 关键词太短或提取失败，回退到跨产品对比
+  return null;
+
+  // 内嵌：单字段模式的结果生成（复用逻辑）
+  function buildTextFilterResult(query, keywords, label, matched, allProducts, getByPath, targetField) {
+    let html = `<p style="margin-bottom:12px">🔍 反向筛选: "${query}"</p>`;
+    if (matched.length === 0) {
+      html += `<div class="no-result">没有产品在"${label}"中包含"${keywords}"相关内容</div>`;
+      return html;
+    }
+    if (matched.length === 1) {
+      html += `<div style="padding:16px;background:#f6ffed;border:1px solid #b7eb8f;border-radius:6px;margin-bottom:12px">
+        <strong style="font-size:16px;color:#52c41a">✅ ${matched[0].product}</strong> 可以提供
+      </div>`;
+    } else {
+      html += `<div style="padding:16px;background:#f6ffed;border:1px solid #b7eb8f;border-radius:6px;margin-bottom:12px">
+        <strong style="font-size:16px;color:#52c41a">✅ ${matched.length}个产品</strong>可以提供：${matched.map(m => m.product).join('、')}
+      </div>`;
+    }
+    html += `<h3 style="margin-top:12px">📋 匹配产品 - ${label}</h3>`;
+    html += `<table class="rule-table" style="margin-top:8px">`;
+    for (const m of matched) {
+      const highlightedVal = m.value.replace(
+        new RegExp(keywords.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'),
+        '<span class="highlight">$&</span>'
+      );
+      html += `<tr><td style="font-weight:700;width:100px">${m.product}</td><td>${highlightedVal}</td></tr>`;
+    }
+    html += `</table>`;
+    const unmatched = allProducts.filter(p => !matched.find(m => m.product === p));
+    if (unmatched.length > 0 && matched.length > 0) {
+      html += `<details style="margin-top:12px"><summary style="cursor:pointer;color:#999;font-size:13px">❌ 不满足条件的产品（${unmatched.length}个）</summary>`;
+      html += `<table class="rule-table" style="margin-top:8px">`;
+      for (const pu of unmatched) {
+        const d = knowledgeBase[pu];
+        const val = getByPath(d, targetField) || '未明确';
+        html += `<tr><td style="font-weight:700">${pu}</td><td style="color:#999;font-size:12px">${val}</td></tr>`;
+      }
+      html += `</table></details>`;
+    }
+    return html;
+  }
 }
 
 // 年龄解析：提取年龄上限，判断是否包含
@@ -1053,6 +1270,7 @@ function buildCrossProductAnswer(topic, query) {
     'fuel':           { label: '燃油车准入', path: 'vehicle.fuel' },
     'vehicle_type':   { label: '车辆准入（燃料类型）', path: null, special: 'vehicleType' },
     'ownership':      { label: '车辆权属要求', path: 'vehicle.ownership' },
+    'relationProof':  { label: '关系证明要求', path: 'relationProof' },
   };
 
   // 1. 尝试精确匹配 topic
@@ -1096,8 +1314,20 @@ function buildCrossProductAnswer(topic, query) {
 
   // 2. 如果没有匹配的 topic，尝试用 query 关键词匹配 fieldMap
   if (!html) {
+    // 兜底：文档名关键词 → topic 映射（与 tryTextReverseFilter 中的 keywordToField 保持同步）
+    const keywordToTopic = {
+      '户口本': 'relationProof', '结婚证': 'relationProof', '出生证明': 'relationProof',
+      '身份证': 'relationProof', '派出所证明': 'relationProof',
+      '驾照': 'driverLicense', '驾驶证': 'driverLicense',
+      '手机号': 'phone', '手机': 'phone',
+    };
+    if (!topic) {
+      for (const [kw, t] of Object.entries(keywordToTopic)) {
+        if (fuzzyIncludes(q, kw)) { topic = t; break; }
+      }
+    }
     for (const [key, cfg] of Object.entries(fieldMap)) {
-      if (q.includes(cfg.label) || q.includes(key.replace('_',''))) {
+      if (fuzzyIncludes(q, cfg.label) || fuzzyIncludes(q, key.replace('_',''))) {
         // 找到匹配的字段，生成对比表
         html += `<h3 style="margin-top:16px">各产品${cfg.label}对比</h3>`;
         html += `<table class="rule-table" style="margin-top:8px">`;
