@@ -10,41 +10,97 @@
   }
 })();
 
+// ============ Supabase 共享数据库配置 ============
+const SB_URL = 'https://lueiutiymiwtyunafdme.supabase.co';
+const SB_KEY = 'sb_publishable_BESDmP0-gtmuNBUUV421xA_yNwxi3g8';
+const SB_TABLE = 'pending_questions';
+
+async function sbAPI(path, options = {}) {
+  try {
+    const res = await fetch(`${SB_URL}/rest/v1/${path}`, {
+      ...options,
+      headers: {
+        'apikey': SB_KEY,
+        'Authorization': `Bearer ${SB_KEY}`,
+        'Content-Type': 'application/json',
+        ...(options.headers || {})
+      }
+    });
+    if (!res.ok) throw new Error(`Supabase ${res.status}`);
+    return res.json();
+  } catch(e) {
+    console.warn('Supabase:', e.message);
+    return null;
+  }
+}
+
 // ============ 待确认问题自动标记系统 ============
-// 不确定性检测关键词
 const UNCERTAINTY_MARKERS = ['★', '未明确', '原文缺失', '待确认', '疑为笔误', '原文未明确', '内容为空', '具体范围', '具体数字', '暂不准入', '原文显示'];
 
-// ============ 钉钉兼容：localStorage 内存兜底 ============
+// ============ localStorage 内存兜底 ============
 let _memStore = {};
 const _useMem = (function() {
   try { localStorage.setItem('_rc_test', '1'); localStorage.removeItem('_rc_test'); return false; }
   catch(e) { return true; }
 })();
 
-function loadPending() {
-  try { 
+async function loadPending() {
+  // 1. 尝试 Supabase
+  try {
+    const data = await sbAPI(`${SB_TABLE}?select=*&order=created_at.desc`);
+    if (data && data.length >= 0) {
+      return data.map(row => ({
+        id: row.id,
+        product: row.product || '',
+        query: row.question || '',
+        topic: (row.data && row.data.topic) || '',
+        reasons: (row.data && row.data.reasons) || [],
+        answerSnippet: (row.data && row.data.answerSnippet) || '',
+        dupKey: (row.data && row.data.dupKey) || '',
+        solved: row.solved || false,
+        time: row.created_at || '',
+        timestamp: row.created_at ? new Date(row.created_at).getTime() : Date.now()
+      }));
+    }
+  } catch(e) {}
+  // 2. 降级到 localStorage
+  try {
     if (_useMem) return JSON.parse(_memStore['rc_pending_questions'] || '[]');
-    return JSON.parse(localStorage.getItem('rc_pending_questions') || '[]'); 
-  }
-  catch(e) { return []; }
+    return JSON.parse(localStorage.getItem('rc_pending_questions') || '[]');
+  } catch(e) { return []; }
 }
 
-function savePending(list) {
+async function addPendingToList(item) {
+  // 写入 Supabase
   try {
-    if (_useMem) { _memStore['rc_pending_questions'] = JSON.stringify(list); }
-    else { localStorage.setItem('rc_pending_questions', JSON.stringify(list)); }
-  } catch(e) {
-    // 静默失败
-  }
+    await sbAPI(SB_TABLE, {
+      method: 'POST',
+      body: JSON.stringify({
+        question: item.query,
+        product: item.product,
+        solved: item.solved || false,
+        data: { topic: item.topic, reasons: item.reasons, answerSnippet: item.answerSnippet, dupKey: item.dupKey, timestamp: item.timestamp }
+      })
+    });
+  } catch(e) {}
+  // 同步写入 localStorage 兜底
+  try {
+    const pending = _useMem ? JSON.parse(_memStore['rc_pending_questions'] || '[]') : JSON.parse(localStorage.getItem('rc_pending_questions') || '[]');
+    pending.unshift(item);
+    const str = JSON.stringify(pending);
+    if (_useMem) _memStore['rc_pending_questions'] = str;
+    else localStorage.setItem('rc_pending_questions', str);
+  } catch(e) {}
   updatePendingBadge();
 }
 
-function updatePendingBadge() {
-  const count = loadPending().filter(p => !p.solved).length;
+async function updatePendingBadge() {
+  const pending = await loadPending();
+  const count = pending.filter(p => !p.solved).length;
   const badge = document.getElementById('pendingCount');
   if (badge) badge.textContent = count;
   const stats = document.getElementById('pendingStats');
-  if (stats) stats.textContent = `共 ${loadPending().length} 条，${count} 条待处理`;
+  if (stats) stats.textContent = `共 ${pending.length} 条，${count} 条待处理`;
 }
 
 function detectUncertainty(answerText, knowledgeField) {
@@ -67,17 +123,17 @@ function detectUncertainty(answerText, knowledgeField) {
   return [...new Set(reasons)];
 }
 
-function autoFlagIfUncertain(product, query, answerText, topic) {
+async function autoFlagIfUncertain(product, query, answerText, topic) {
   const reasons = detectUncertainty(answerText);
   if (reasons.length === 0) return;
   
-  const pending = loadPending();
+  const pending = await loadPending();
   // 去重：相同产品和问题的避免重复记录
   const dupKey = `${product || '跨产品'}|${query}`;
   const exists = pending.find(p => p.dupKey === dupKey && !p.solved);
   if (exists) return; // 已有未解决的相同记录
   
-  pending.unshift({
+  addPendingToList({
     id: Date.now(),
     product: product || '跨产品',
     query: query,
@@ -89,7 +145,6 @@ function autoFlagIfUncertain(product, query, answerText, topic) {
     time: new Date().toLocaleString('zh-CN'),
     timestamp: Date.now()
   });
-  savePending(pending);
 }
 
 // 检查结构化数据字段本身是否包含不确定性
@@ -113,6 +168,7 @@ const knowledgeBase = {
     phone: "本人实名制，入网不满6个月可提供实际使用满6个月证明",
     contact: "第一联系人已婚必须为配偶，未婚/离异必须为直系亲属（预留联系人直系亲属范围为配偶、父母、子女、兄弟姐妹）",
     zhixi: "直系亲属认可：配偶、父母、子女（车辆持有时长过户、驾照、商业险被保人适用）",
+    relationProof: "【通用】结婚证、户口本；【出生证明】认可，但仅证明父母与子女关系，不可作为夫妻关系证明；【派出所证明】不认可；【地址一致身份证】不认可；【迁出地一致户口本】不认可",
     driverLicense: "限借款人本人或其直系亲属驾照",
     industryBlacklist: "A.公检法司/武警/部队在职；B.黄赌毒/博彩；C.贷款中介/地下钱庄/助贷同业/车商；D.高危职业(潜水、跳伞、蹦极、杂技、海员、下井矿工、私家侦探、保镖)；E.记者/新闻传媒；F.在校学生",
     residence: "天津常驻认定：天津身份证/天津车牌/天津工作社保公积金/天津开办公司或个体户/本地居住证明/日常生活缴费/近6月银行流水体现天津消费（七选一）",
@@ -155,6 +211,7 @@ const knowledgeBase = {
     phone: "必须客户本人实名认证且入网时长＞6个月",
     contact: "预留联系人直系亲属范围为配偶、父母、子女、兄弟姐妹",
     zhixi: "直系亲属认可：配偶、父母、子女、亲兄弟姐妹（兄弟姐妹关系证明只认可同一户口本；父母子女关系证明认可同一户口本及出生证明）",
+    relationProof: "【通用】结婚证、户口本；【出生证明】认可，但仅证明父母与子女关系，不可作为夫妻关系证明；【派出所证明】不认可；【地址一致身份证】不认可；【迁出地一致户口本】不认可",
     driverLicense: "限借款人本人或其直系亲属驾照（父母、子女、兄弟姐妹）",
     industryBlacklist: "1.公检法司/武警/部队在职；2.黄赌毒/博彩；3.贷款中介/地下钱庄/助贷同业/车商；4.高危职业；5.记者/新闻传媒；6.在校学生",
     residence: "不接受三非客户；常住认定（认可直系亲属材料）：本地户籍/半年以上房产(5选1)/本地公积金社保打卡工资6个月+/本地企业半年+/居住证满一年/近一年网购外卖订单/本地手机号半年+",
@@ -197,6 +254,7 @@ const knowledgeBase = {
     phone: "客户手机号须为本人实名且入网＞6个月（不认可提供证明）；不支持178/148/140/141/144/145/146/147/149/162/163/165/167/168/169/170/171/172/174/179/192等虚拟运营商号码",
     contact: "预留联系人直系亲属范围为配偶、父母、子女、兄弟姐妹",
     zhixi: "直系亲属只认可配偶、父母、子女（需提供关系证明）—— 持有时长、常住认定、驾照中均体现此范围",
+    relationProof: "【通用】结婚证、户口本；【出生证明】认可，但仅证明父母与子女关系，不可作为夫妻关系证明；【派出所证明】不认可；【地址一致身份证】不认可；【迁出地一致户口本】不认可",
     driverLicense: "本人或直系亲属（含配偶、子女、父母）驾驶证并提供关系证明",
     industryBlacklist: "1.公检法司律/武警/部队在职；2.黄赌毒/博彩；3.贷款中介/地下钱庄/助贷同业/车商；4.高危职业；5.记者/新闻传媒；6.在校学生",
     residence: "不接受三非；常住认定（认可直系亲属材料）：本地户籍/半年以上房产(5选1)/本地公积金社保工资6月+/本地企业半年+/子女教育半年+/居住证满一年/近一年网购外卖订单",
@@ -222,8 +280,8 @@ const knowledgeBase = {
       transferCount: "未明确",
       releaseMortgage: "客户带押进件：本次贷款金额-上笔剩余本金≥5万 或 评估价≥上笔剩余本金2倍；放款前需完成解押；无抵押进件不校验上笔车贷余额（若上笔为无抵押需提供结清证明）"
     },
-    income: "贷款金额≥15万需提供近半年银行流水（支持支付宝、微信流水）",
-    materials: "身份证(有效期≥95天)、驾照(本人或直系亲属+关系证明)、结婚证明(已婚)、常住证明、车辆证明(登记证/行驶证/5张照片)、财力证明(15万+)、还款卡(指定银行一类卡)，GPS安装≥2台(有线无线各一)，先抵押后放款"
+    income: "无财力证明要求（2026.05.27取消15万及以上需提供近半年银行流水规则）",
+    materials: "身份证(有效期≥95天)、驾照(本人或直系亲属+关系证明)、结婚证明(已婚)、常住证明、车辆证明(登记证/行驶证/5张照片)、还款卡(指定银行一类卡)，GPS安装≥2台(有线无线各一)，先抵押后放款"
   },
 
   "蓝海": {
@@ -239,6 +297,7 @@ const knowledgeBase = {
     phone: "本人实名制且入网＞6个月（不满足可补充使用证明）；第一联系人已婚必须为配偶，未婚/离异必须为直系亲属，未实名第一联系人框填实名朋友，配偶/直系亲属备注至第二联系人",
     contact: "第一联系人已婚必须为配偶，未婚/离异必须为直系亲属（预留联系人直系亲属范围为配偶、父母、子女、兄弟姐妹）",
     zhixi: "直系亲属认可：配偶、父母、子女、兄弟姐妹，包含姻亲（如婆媳关系等）",
+    relationProof: "【通用】结婚证、户口本；【出生证明】认可，但仅证明父母与子女关系，不可作为夫妻关系证明；【派出所证明】不认可；【地址一致身份证】认可（身份证地址精确到门牌号一致）；【迁出地一致户口本】认可",
     driverLicense: "提供本人或直系亲属驾照",
     industryBlacklist: "1.不接受在校学生；2.经营贷借款人非公/检/法相关职业",
     residence: "不接受三非客户；常住认定（认可直系亲属材料）：本地户籍/半年以上房产(5选1)/本地公积金社保工资6月+/本地企业半年+/居住证满一年/近一年网购外卖订单/本地手机号半年+（只认可客户）",
@@ -281,6 +340,7 @@ const knowledgeBase = {
     phone: "本人手机号须为实名制；非本人实名需补充直系亲属关系证明材料（不认可前妻/前夫，取消在网时长限制）；第一联系人已婚留配偶，不在婚留直系",
     contact: "第一联系人已婚留配偶，不在婚留直系（预留联系人直系亲属范围为配偶、父母、子女、兄弟姐妹）",
     zhixi: "直系亲属只包含配偶、父母、子女关系（购买时间条款明确），关系证明需能证明直接关系（如客户与父亲/爷爷同户口本，需录视频证明仅有一个儿子才可证明父子关系，或补充出生证明/公安局派出所盖章的关系证明）",
+    relationProof: "【通用】结婚证、户口本；【出生证明】认可，但仅证明父母与子女关系，不可作为夫妻关系证明；【派出所证明】认可；【地址一致身份证】不认可；【迁出地一致户口本】不认可",
     driverLicense: "本人名下或直系亲属名下（需提供关系证明）",
     industryBlacklist: "在校学生/私家侦探/地下钱庄/非法赌博/保镖/非法传销/涉黑涉毒；公检法律师记者从业人员、一线刑警/缉毒/防暴/消防/武警/保密单位/现役军人/杂技演员/船员（退役离职按新职业）；同行业（银行/保险正式员工除外）；曾虚假骗贷；曾因其他信息拒3月内；曾逾期严重；被执行未结案（金融借贷执行不准入/民间借贷无论原告被告均不准入）；失信人员/有案底；二手车经销商法人股东；吸毒/犯罪记录/不良社会背景",
     residence: "客户户籍/车牌/工作均不在本地必需提供（认可配偶材料）：本地半年+大房产+3月购物收货截图或水电费票/半年+营业执照/半年+社保/半年+公积金/本地满半年实名手机号（只认可本人）/申请地一年+消费快递记录",
@@ -323,6 +383,7 @@ const knowledgeBase = {
     phone: "本人手机号必须为实名制，入网时长＞6个月（不认可直系亲属号码）；第一联系人已婚必须为配偶，未婚/离异必须为直系亲属（对实名和入网无要求）",
     contact: "第一联系人已婚必须为配偶，未婚/离异必须为直系亲属（预留联系人直系亲属范围为配偶、父母、子女、兄弟姐妹）",
     zhixi: "不接受直系亲属驾照和手机号，不存在直系亲属认定问题",
+    relationProof: "【通用】结婚证、户口本；【出生证明】认可，但仅证明父母与子女关系，不可作为夫妻关系证明；【派出所证明】不认可；【地址一致身份证】不认可；【迁出地一致户口本】不认可",
     driverLicense: "限借款人本人驾照（不接受直系亲属驾照）",
     industryBlacklist: "1.公检法司/武警/部队在职；2.黄赌毒/博彩；3.贷款中介/地下钱庄/助贷同业/车商；4.高危职业；5.记者/律师/新闻传媒；6.在校学生；7.其他龙环汇丰风控部认为高风险的行业",
     residence: "需提供本地常住认定：本地户籍/半年以上房产(5选1)/本地公积金社保工资6月+/本地企业半年+/居住证满半年/近半年网购外卖订单/本地手机号半年+(只认可客户实名)",
@@ -365,6 +426,7 @@ const knowledgeBase = {
     phone: "本人手机号必须为实名制，入网时长＞6个月（认可直系亲属号码，需提供关系证明）；第一联系人已婚必须为配偶，未婚/离异必须为直系亲属（对实名和入网无要求）",
     contact: "第一联系人已婚必须为配偶，未婚/离异必须为直系亲属（预留联系人直系亲属范围为配偶、父母、子女、兄弟姐妹）",
     zhixi: "直系亲属认可：父母、子女、配偶（持有时长条款明确：直系亲属间过户提供关系证明即可进件；认可直系亲属手机号需关系证明；驾照限本人或直系亲属）",
+    relationProof: "【通用】结婚证、户口本；【出生证明】认可，但仅证明父母与子女关系，不可作为夫妻关系证明；【派出所证明】不认可；【地址一致身份证】不认可；【迁出地一致户口本】不认可",
     driverLicense: "限借款人本人或其直系亲属驾照",
     industryBlacklist: "1.公检法司/武警/部队在职；2.黄赌毒/博彩；3.贷款中介/地下钱庄/助贷同业/车商；4.高危职业；5.记者/律师/新闻传媒；6.在校学生；7.其他龙环汇丰风控部认为高风险的行业",
     residence: "不接受三非客户；常住认定（认可直系亲属材料）：本地户籍/半年以上房产(5选1)/本地公积金社保工资6月+/本地企业半年+/居住证满一年/近一年网购外卖订单/本地手机号半年+(只认可客户实名)",
@@ -407,6 +469,7 @@ const knowledgeBase = {
     phone: "本人手机号须为实名且入网＞6个月；第一联系人须为直系亲属（实名及入网无要求）",
     contact: "第一联系人须为直系亲属（预留联系人直系亲属范围为配偶、父母、子女、兄弟姐妹）",
     zhixi: "直系亲属认可：配偶、父母、子女（驾照条款明确）；预留联系人直系亲属范围：配偶、父母、子女、兄弟姐妹",
+    relationProof: "【通用】结婚证、户口本；【出生证明】认可，但仅证明父母与子女关系，不可作为夫妻关系证明；【派出所证明】不认可；【地址一致身份证】不认可；【迁出地一致户口本】不认可",
     driverLicense: "限借款人本人或其直系亲属驾照（配偶、父母、子女）",
     industryBlacklist: "1.公检法司/武警/部队在职；2.黄赌毒/博彩；3.贷款中介/地下钱庄/助贷同业/车商；4.高危职业（潜水/跳伞/蹦极/杂技/海员/下井矿工/私家侦探/保镖）；5.记者/新闻传媒；6.在校学生",
     residence: "不接受三非客户；本地常住认定（认可直系亲属材料）：本地户籍/半年以上房产(5选1)/本地公积金社保打卡工资6月+/自雇人士本地企业半年+/居住证满一年/近一年网购外卖订单/本地手机号半年+(只认可客户)",
@@ -514,6 +577,7 @@ function renderProductDetail(product, d) {
       <div style="padding:12px;background:#fffbe6;border-radius:4px;font-size:13px;line-height:1.8">
         ${d.zhixi}
       </div>
+      ${d.relationProof ? `<div style="padding:12px;background:#f0f5ff;border-radius:4px;margin-top:8px;font-size:13px;line-height:1.8"><strong>📋 关系证明要求：</strong><br>${d.relationProof}</div>` : ''}
     </div>
 
     <div class="card">
@@ -639,10 +703,11 @@ function doSearch(query) {
 function buildAnswer(product, d, topic, query) {
   let html = '';
   
-  if (query.includes('直系亲属') || topic === 'zhixi') {
+  if (query.includes('直系亲属') || topic === 'zhixi' || query.includes('关系证明')) {
     html += `<div class="card" style="border-left:3px solid #fa8c16">
       <h3>⭐ ${product} - 直系亲属认定</h3>
       <div style="padding:12px;background:#fffbe6;border-radius:4px;font-size:14px;line-height:1.8">${d.zhixi}</div>
+      ${d.relationProof ? `<div style="padding:12px;background:#f0f5ff;border-radius:4px;margin-top:8px;font-size:14px;line-height:1.8"><strong>📋 关系证明要求：</strong><br>${d.relationProof}</div>` : ''}
     </div>`;
   }
   if (query.includes('驾照') || topic === 'driverLicense') {
@@ -1054,6 +1119,11 @@ function buildCrossProductAnswer(topic, query) {
             const d = knowledgeBase[p];
             html += `<tr><td style="font-weight:700">${p}</td><td>燃油：${d.vehicle.fuel}<br>新能源：${d.vehicle.newEnergy}</td></tr>`;
           }
+        } else if (topic === 'zhixi') {
+          for (const p of allProducts) {
+            const d = knowledgeBase[p];
+            html += `<tr><td style="font-weight:700">${p}</td><td>${d.zhixi}${d.relationProof ? '<br><span style="color:#1890ff">关系证明：</span>' + d.relationProof : ''}</td></tr>`;
+          }
         } else {
           for (const p of allProducts) {
             let val;
@@ -1110,7 +1180,7 @@ function quickCompare(topic) {
   if (topic === '直系亲属认定') {
     html += `<table class="rule-table" style="margin-top:8px">`;
     for (const p of allProducts) {
-      html += `<tr><td style="font-weight:700;width:100px">${p}</td><td>${knowledgeBase[p].zhixi}</td></tr>`;
+      html += `<tr><td style="font-weight:700;width:100px">${p}</td><td>${knowledgeBase[p].zhixi}${knowledgeBase[p].relationProof ? '<br><span style="color:#1890ff">关系证明：</span>' + knowledgeBase[p].relationProof : ''}</td></tr>`;
     }
     html += `</table>`;
   } else if (topic === '驾照要求') {
@@ -1141,6 +1211,30 @@ function quickCompare(topic) {
 }
 
 // ============ 钉钉兼容：可视化错误显示 ============
+async function submitFeedback() {
+  const input = document.getElementById('feedbackInput');
+  if (!input || !input.value.trim()) { alert('请输入问题描述'); return; }
+  const text = input.value.trim();
+  input.value = '';
+  await addPendingToList({
+    id: Date.now(),
+    product: '手动反馈',
+    query: text,
+    topic: '手动提交',
+    reasons: ['用户手动提交'],
+    answerSnippet: text.substring(0, 300),
+    dupKey: `manual|${Date.now()}`,
+    solved: false,
+    time: new Date().toLocaleString('zh-CN'),
+    timestamp: Date.now()
+  });
+  await renderPendingList();
+  if (!document.getElementById('pendingPanel').classList.contains('open')) {
+    document.getElementById('pendingPanel').classList.add('open');
+    document.getElementById('pendingOverlay').classList.add('show');
+  }
+}
+
 function showError(msg) {
   const panel = document.getElementById('errorPanel');
   if (!panel) return;
@@ -1191,6 +1285,9 @@ document.addEventListener('click', function(e) {
           case 'deletePending':
             deletePending(parseInt(target.getAttribute('data-id')));
             break;
+          case 'submitFeedback':
+            submitFeedback();
+            break;
         }
       } catch(err) {
         showError('操作失败: ' + (err.message || err));
@@ -1215,18 +1312,19 @@ window.onerror = function(msg, url, line, col, err) {
 };
 
 // 初始化
+(async function() {
 try {
   renderProduct('all');
-  updatePendingBadge();
-  // 钉钉兼容：页面加载后显示提示确认 JS 在运行
-  console.log('风控大纲QA已就绪 (事件委托模式)');
+  await updatePendingBadge();
+  console.log('风控大纲QA已就绪 (Supabase共享模式)');
 } catch(e) {
   showError('初始化失败: ' + (e.message || e));
   document.getElementById('contentArea').innerHTML = '<div class="welcome"><h2>页面加载异常</h2><p>请尝试刷新页面或联系管理员</p><p style="font-size:12px;color:#cf1322">' + (e.message || e) + '</p></div>';
 }
+})();
 
 // ============ 自动标记检测 ============
-function autoFlagFromAnswer(product, query, topic, answerHtml, productData) {
+async function autoFlagFromAnswer(product, query, topic, answerHtml, productData) {
   // 1. 检查回答HTML中的不确定性标记
   const htmlReasons = detectUncertainty(answerHtml);
   
@@ -1255,12 +1353,12 @@ function autoFlagFromAnswer(product, query, topic, answerHtml, productData) {
   
   if (allReasons.length === 0) return;
   
-  const pending = loadPending();
+  const pending = await loadPending();
   const dupKey = `${product || '跨产品'}|${query}`;
   const exists = pending.find(p => p.dupKey === dupKey && !p.solved);
   if (exists) return;
   
-  pending.unshift({
+  addPendingToList({
     id: Date.now(),
     product: product || '跨产品',
     query: query,
@@ -1272,7 +1370,6 @@ function autoFlagFromAnswer(product, query, topic, answerHtml, productData) {
     time: new Date().toLocaleString('zh-CN'),
     timestamp: Date.now()
   });
-  savePending(pending);
 }
 
 function fieldToKnowledgeCheck(topic, d) {
@@ -1308,7 +1405,7 @@ function stripHtml(html) {
 }
 
 // ============ 待确认面板管理 ============
-function togglePendingPanel() {
+async function togglePendingPanel() {
   const panel = document.getElementById('pendingPanel');
   const overlay = document.getElementById('pendingOverlay');
   const isOpen = panel.classList.contains('open');
@@ -1319,12 +1416,12 @@ function togglePendingPanel() {
   } else {
     panel.classList.add('open');
     overlay.classList.add('show');
-    renderPendingList();
+    await renderPendingList();
   }
 }
 
-function renderPendingList() {
-  const pending = loadPending();
+async function renderPendingList() {
+  const pending = await loadPending();
   const container = document.getElementById('pendingList');
   updatePendingBadge();
   
@@ -1371,47 +1468,78 @@ function escapeHtml(str) {
   return div.innerHTML;
 }
 
-function solvePending(id) {
-  const pending = loadPending();
-  const item = pending.find(p => p.id === id);
-  if (item) {
-    item.solved = true;
-    item.solvedTime = new Date().toLocaleString('zh-CN');
-    savePending(pending);
-    renderPendingList();
-  }
-}
-
-function deletePending(id) {
-  let pending = loadPending();
-  pending = pending.filter(p => p.id !== id);
-  savePending(pending);
+async function solvePending(id) {
+  try { await sbAPI(`${SB_TABLE}?id=eq.${id}`, { method: 'PATCH', body: JSON.stringify({ solved: true }) }); } catch(e) {}
+  // 同步更新 localStorage
+  try {
+    const pending = _useMem ? JSON.parse(_memStore['rc_pending_questions'] || '[]') : JSON.parse(localStorage.getItem('rc_pending_questions') || '[]');
+    const item = pending.find(p => p.id === id);
+    if (item) { item.solved = true; item.solvedTime = new Date().toLocaleString('zh-CN'); }
+    const str = JSON.stringify(pending);
+    if (_useMem) _memStore['rc_pending_questions'] = str;
+    else localStorage.setItem('rc_pending_questions', str);
+  } catch(e) {}
   renderPendingList();
 }
 
-function solveAllPending() {
+async function deletePending(id) {
+  try { await sbAPI(`${SB_TABLE}?id=eq.${id}`, { method: 'DELETE' }); } catch(e) {}
+  try {
+    let pending = _useMem ? JSON.parse(_memStore['rc_pending_questions'] || '[]') : JSON.parse(localStorage.getItem('rc_pending_questions') || '[]');
+    pending = pending.filter(p => p.id !== id);
+    const str = JSON.stringify(pending);
+    if (_useMem) _memStore['rc_pending_questions'] = str;
+    else localStorage.setItem('rc_pending_questions', str);
+  } catch(e) {}
+  renderPendingList();
+}
+
+async function solveAllPending() {
   if (!confirm('确定将所有待处理问题标记为已确认？')) return;
-  const pending = loadPending();
-  const now = new Date().toLocaleString('zh-CN');
-  pending.forEach(p => {
-    if (!p.solved) { p.solved = true; p.solvedTime = now; }
-  });
-  savePending(pending);
+  // Supabase: 批量更新未解决的
+  try {
+    const pending = await loadPending();
+    const unsolved = pending.filter(p => !p.solved);
+    for (const p of unsolved) {
+      await sbAPI(`${SB_TABLE}?id=eq.${p.id}`, { method: 'PATCH', body: JSON.stringify({ solved: true }) });
+    }
+  } catch(e) {}
+  // localStorage 同步
+  try {
+    const pending = _useMem ? JSON.parse(_memStore['rc_pending_questions'] || '[]') : JSON.parse(localStorage.getItem('rc_pending_questions') || '[]');
+    const now = new Date().toLocaleString('zh-CN');
+    pending.forEach(p => { if (!p.solved) { p.solved = true; p.solvedTime = now; } });
+    const str = JSON.stringify(pending);
+    if (_useMem) _memStore['rc_pending_questions'] = str;
+    else localStorage.setItem('rc_pending_questions', str);
+  } catch(e) {}
   renderPendingList();
 }
 
-function clearSolvedPending() {
-  let pending = loadPending();
+async function clearSolvedPending() {
+  const pending = await loadPending();
   const solved = pending.filter(p => p.solved);
   if (solved.length === 0) { alert('没有已确认的记录可清除'); return; }
   if (!confirm(`确定清除 ${solved.length} 条已确认记录？`)) return;
-  pending = pending.filter(p => !p.solved);
-  savePending(pending);
+  // Supabase: 逐个删除
+  try {
+    for (const p of solved) {
+      await sbAPI(`${SB_TABLE}?id=eq.${p.id}`, { method: 'DELETE' });
+    }
+  } catch(e) {}
+  // localStorage 同步
+  try {
+    let pending = _useMem ? JSON.parse(_memStore['rc_pending_questions'] || '[]') : JSON.parse(localStorage.getItem('rc_pending_questions') || '[]');
+    pending = pending.filter(p => !p.solved);
+    const str = JSON.stringify(pending);
+    if (_useMem) _memStore['rc_pending_questions'] = str;
+    else localStorage.setItem('rc_pending_questions', str);
+  } catch(e) {}
   renderPendingList();
 }
 
-function exportPending() {
-  const pending = loadPending();
+async function exportPending() {
+  const pending = await loadPending();
   if (pending.length === 0) { alert('没有待导出的记录'); return; }
   
   const exportData = pending.map(p => ({
